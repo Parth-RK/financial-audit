@@ -1,4 +1,4 @@
-"""Dynamic, auto-scaling Plotly executive charts."""
+"""Dynamic, auto-scaling Plotly executive charts with collision-free spacing."""
 
 from __future__ import annotations
 
@@ -8,13 +8,33 @@ import pandas as pd
 import plotly.graph_objects as go
 from .models import AccountRegistry
 
-LAYOUT = dict(
+BASE_LAYOUT = dict(
     template="plotly_white",
     font=dict(family="Inter, system-ui, -apple-system, sans-serif", size=12, color="#0F172A"),
-    margin=dict(l=45, r=25, t=55, b=40),
     paper_bgcolor="white",
     plot_bgcolor="white",
 )
+
+
+def _title(text: str) -> dict:
+    return dict(text=text, x=0.0, xanchor="left", y=0.97, yanchor="top", font=dict(size=15, color="#0F172A"))
+
+
+def _legend(y: float = -0.20) -> dict:
+    return dict(
+        orientation="h",
+        yanchor="top",
+        y=y,
+        xanchor="center",
+        x=0.5,
+        bgcolor="rgba(255,255,255,0)",
+        font=dict(size=11.5),
+    )
+
+
+def _fmt_months(months: list[str]) -> list[str]:
+    """Converts ['2026-05', ...] -> ["May '26", ...] so every month fits cleanly on the X-axis."""
+    return [pd.Period(m, freq="M").strftime("%b '%y") for m in months]
 
 
 def build_charts(results: Dict[str, Any], registry: AccountRegistry) -> Dict[str, go.Figure]:
@@ -54,10 +74,13 @@ def _chart_balance_trajectory(traj: pd.DataFrame, sym: str) -> go.Figure:
         fill="tozeroy", fillcolor="rgba(30,41,59,0.06)",
     ))
     fig.update_layout(
-        title="Daily Liquidity Trajectory (Computed from Balance Anchor + Transactions)",
-        yaxis_tickprefix=sym, yaxis_tickformat=",.0f", height=370,
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-        **LAYOUT,
+        title=_title("Daily Liquidity Trajectory (Computed from Balance Anchor + Transactions)"),
+        yaxis_tickprefix=sym,
+        yaxis_tickformat=",.0f",
+        height=400,
+        margin=dict(l=60, r=25, t=56, b=76),
+        legend=_legend(),
+        **BASE_LAYOUT,
     )
     return fig
 
@@ -78,11 +101,17 @@ def _chart_sankey(faithful: pd.DataFrame, kpis: Dict[str, Any], sym: str) -> go.
         if amt > 0:
             src.append(node(cat)); dst.append(pool); val.append(float(amt))
 
-    total_out = kpis["tot_op_burn"] + kpis["tot_debt"] + kpis["tot_wealth"]
-    if total_out > kpis["tot_income"]:
-        src.append(node("Credit / Opening Drawdown")); dst.append(pool); val.append(float(total_out - kpis["tot_income"]))
+    # Net inflow to pool (can be negative if withdrawals > investments)
+    net_wlt = kpis["tot_wealth"]
+    if net_wlt < 0:
+        src.append(node("Net Inv. Withdrawal")); dst.append(pool); val.append(float(abs(net_wlt)))
 
-    for bucket in ["Operating Burn", "Debt Servicing", "Wealth Building"]:
+    total_out = kpis["tot_op_burn"] + kpis["tot_debt"] + max(0.0, net_wlt)
+    total_in = kpis["tot_income"] + max(0.0, -net_wlt)
+    if total_out > total_in:
+        src.append(node("Credit / Opening Drawdown")); dst.append(pool); val.append(float(total_out - total_in))
+
+    for bucket in ["Operating Burn", "Debt Servicing"]:
         b_df = faithful[faithful["ECONOMIC_BUCKET"] == bucket]
         b_sum = float(b_df["AMOUNT"].sum())
         if b_sum <= 0:
@@ -97,11 +126,19 @@ def _chart_sankey(faithful: pd.DataFrame, kpis: Dict[str, Any], sym: str) -> go.
         if rem > 0:
             src.append(b_node); dst.append(node(f"Other {bucket}")); val.append(rem)
 
+    if net_wlt > 0:
+        src.append(pool); dst.append(node("Net Wealth Building")); val.append(float(net_wlt))
+
     fig = go.Figure(go.Sankey(
-        node=dict(pad=16, thickness=18, line=dict(color="#CBD5E1", width=0.5), label=labels),
+        node=dict(pad=18, thickness=18, line=dict(color="#CBD5E1", width=0.5), label=labels),
         link=dict(source=src, target=dst, value=val, color="rgba(148,163,184,0.35)"),
     ))
-    fig.update_layout(title=f"4-Bucket Cash Flow Architecture ({sym})", height=400, **LAYOUT)
+    fig.update_layout(
+        title=_title(f"4-Bucket Cash Flow Architecture ({sym})"),
+        height=420,
+        margin=dict(l=20, r=20, t=58, b=24),
+        **BASE_LAYOUT,
+    )
     return fig
 
 
@@ -110,16 +147,40 @@ def _chart_monthly_cashflow(faithful: pd.DataFrame, months: list[str], sym: str)
         s = faithful[faithful["ECONOMIC_BUCKET"] == b].groupby("MONTH")["AMOUNT"].sum()
         return [float(s.get(m, 0.0)) for m in months]
 
-    inc_m, op_m, debt_m, wlt_m = m_sum("Income"), m_sum("Operating Burn"), m_sum("Debt Servicing"), m_sum("Wealth Building")
+    x_labels = _fmt_months(months)
+    inc_m, op_m, debt_m, gross_wlt_m, redeem_m = (
+        m_sum("Income"), m_sum("Operating Burn"), m_sum("Debt Servicing"),
+        m_sum("Wealth Building"), m_sum("Wealth Redemption")
+    )
+
+    # Net wealth: positive = invested, negative = net withdrawal
+    net_wlt_out = [max(0.0, g - r) for g, r in zip(gross_wlt_m, redeem_m)]
+    net_wlt_in = [max(0.0, r - g) for g, r in zip(gross_wlt_m, redeem_m)]
+
     fig = go.Figure()
-    fig.add_trace(go.Bar(name="Operating Burn", x=months, y=op_m, marker_color="#F59E0B", offsetgroup=0))
-    fig.add_trace(go.Bar(name="Debt Servicing", x=months, y=debt_m, base=op_m, marker_color="#DC2626", offsetgroup=0))
-    fig.add_trace(go.Bar(name="Wealth Building", x=months, y=wlt_m, base=[o + d for o, d in zip(op_m, debt_m)], marker_color="#0D9488", offsetgroup=0))
-    fig.add_trace(go.Bar(name="Recorded Income", x=months, y=inc_m, marker_color="#334155", offsetgroup=1))
+    fig.add_trace(go.Bar(name="Operating Burn", x=x_labels, y=op_m, marker_color="#F59E0B", offsetgroup=0))
+    fig.add_trace(go.Bar(name="Debt Servicing", x=x_labels, y=debt_m, base=op_m, marker_color="#DC2626", offsetgroup=0))
+    fig.add_trace(go.Bar(
+        name="Net Wealth Building", x=x_labels, y=net_wlt_out,
+        base=[o + d for o, d in zip(op_m, debt_m)], marker_color="#0D9488", offsetgroup=0,
+    ))
+    fig.add_trace(go.Bar(name="Recorded Income", x=x_labels, y=inc_m, marker_color="#334155", offsetgroup=1))
+    if any(v > 0 for v in net_wlt_in):
+        fig.add_trace(go.Bar(
+            name="Net Inv. Withdrawal", x=x_labels, y=net_wlt_in,
+            base=inc_m, marker_color="#94A3B8", offsetgroup=1,
+        ))
+
     fig.update_layout(
-        title="Monthly 4-Bucket Outflows vs. Income", barmode="group",
-        yaxis_tickprefix=sym, yaxis_tickformat=",.0f", height=380,
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1), **LAYOUT,
+        title=_title("Monthly 4-Bucket Outflows vs. Income"),
+        barmode="group",
+        xaxis=dict(type="category"),
+        yaxis_tickprefix=sym,
+        yaxis_tickformat=",.0f",
+        height=420,
+        margin=dict(l=62, r=20, t=56, b=86),
+        legend=_legend(-0.18),
+        **BASE_LAYOUT,
     )
     return fig
 
@@ -128,13 +189,21 @@ def _chart_rail_migration(faithful: pd.DataFrame, months: list[str], registry: A
     op = faithful[(faithful["ECONOMIC_BUCKET"] == "Operating Burn") & (faithful["SUB_BUCKET"] != "Fixed Essential")]
     piv = op.pivot_table(index="MONTH", columns="SOURCE_ACCOUNT", values="AMOUNT", aggfunc="count", fill_value=0).reindex(months, fill_value=0)
     colors = registry.color_map()
+    x_labels = _fmt_months(months)
+
     fig = go.Figure()
     for acc in piv.sum().sort_values(ascending=False).index:
-        fig.add_trace(go.Bar(name=acc, x=months, y=piv[acc].tolist(), marker_color=colors.get(acc, "#64748B")))
+        fig.add_trace(go.Bar(name=acc, x=x_labels, y=piv[acc].tolist(), marker_color=colors.get(acc, "#64748B")))
+
     fig.update_layout(
-        title="Payment Rail Migration (Variable Swipes / Month)", barmode="stack",
-        yaxis_title="Transactions", height=380,
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1), **LAYOUT,
+        title=_title("Payment Rail Migration (Variable Swipes / Month)"),
+        barmode="stack",
+        xaxis=dict(type="category"),
+        yaxis_title="Transactions",
+        height=420,
+        margin=dict(l=56, r=20, t=56, b=96),
+        legend=dict(**_legend(-0.18)),
+        **BASE_LAYOUT,
     )
     return fig
 
@@ -144,14 +213,23 @@ def _chart_pacing(faithful: pd.DataFrame, kpis: Dict[str, Any], cfg) -> go.Figur
     fig = go.Figure()
     if not latest:
         return fig
+
     y, m = map(int, latest.split("-"))
     days_in_mo = calendar.monthrange(y, m)[1]
     all_days = list(range(1, days_in_mo + 1))
     budget = cfg.guardrails.monthly_discretionary_budget
     pace = [budget * d / days_in_mo for d in all_days]
-    fig.add_trace(go.Scatter(x=all_days, y=pace, mode="lines", name=f"Budget Pace ({sym}{budget:,.0f})", line=dict(color="#94A3B8", dash="dash")))
 
-    m_df = faithful[(faithful["MONTH"] == latest) & (faithful["ECONOMIC_BUCKET"] == "Operating Burn") & (faithful["SUB_BUCKET"] != "Fixed Essential")].copy()
+    fig.add_trace(go.Scatter(
+        x=all_days, y=pace, mode="lines",
+        name=f"Budget Pace ({sym}{budget:,.0f})", line=dict(color="#94A3B8", dash="dash", width=2),
+    ))
+
+    m_df = faithful[
+        (faithful["MONTH"] == latest)
+        & (faithful["ECONOMIC_BUCKET"] == "Operating Burn")
+        & (faithful["SUB_BUCKET"] != "Fixed Essential")
+    ].copy()
     if not m_df.empty:
         m_df["DAY"] = m_df["DATETIME"].dt.day
         max_d = int(m_df["DAY"].max())
@@ -160,10 +238,16 @@ def _chart_pacing(faithful: pd.DataFrame, kpis: Dict[str, Any], cfg) -> go.Figur
             x=list(cum.index), y=cum.values.tolist(), mode="lines+markers", name=f"Actual ({latest})",
             line=dict(color="#DC2626" if cum.iloc[-1] > pace[max_d - 1] else "#0D9488", width=3),
         ))
+
     fig.update_layout(
-        title=f"Variable Burn Pacing Curve ({latest})", xaxis_title="Day of Month",
-        yaxis_tickprefix=sym, yaxis_tickformat=",.0f", height=360,
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1), **LAYOUT,
+        title=_title(f"Variable Burn Pacing Curve ({latest})"),
+        xaxis_title="Day of Month",
+        yaxis_tickprefix=sym,
+        yaxis_tickformat=",.0f",
+        height=400,
+        margin=dict(l=62, r=20, t=56, b=88),
+        legend=dict(**_legend(-0.24)),
+        **BASE_LAYOUT,
     )
     return fig
 
@@ -171,10 +255,23 @@ def _chart_pacing(faithful: pd.DataFrame, kpis: Dict[str, Any], cfg) -> go.Figur
 def _chart_heatmap(faithful: pd.DataFrame, sym: str) -> go.Figure:
     op = faithful[(faithful["ECONOMIC_BUCKET"] == "Operating Burn") & (faithful["SUB_BUCKET"] != "Fixed Essential")]
     days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-    piv = op.pivot_table(index="DAY_NAME", columns="HOUR", values="AMOUNT", aggfunc="sum", fill_value=0.0).reindex(index=days, fill_value=0.0).reindex(columns=range(24), fill_value=0.0)
+    piv = (
+        op.pivot_table(index="DAY_NAME", columns="HOUR", values="AMOUNT", aggfunc="sum", fill_value=0.0)
+        .reindex(index=days, fill_value=0.0)
+        .reindex(columns=range(24), fill_value=0.0)
+    )
     fig = go.Figure(go.Heatmap(
-        z=piv.values, x=[f"{h:02d}:00" for h in range(24)], y=days, colorscale="YlOrRd",
+        z=piv.values,
+        x=[f"{h:02d}:00" for h in range(24)],
+        y=days,
+        colorscale="YlOrRd",
         hovertemplate="Day: %{y}<br>Hour: %{x}<br>Spend: " + sym + "%{z:,.0f}<extra></extra>",
     ))
-    fig.update_layout(title="Behavioral Spending Heatmap (Day × Hour)", xaxis_title="Hour", height=360, **LAYOUT)
+    fig.update_layout(
+        title=_title("Behavioral Spending Heatmap (Day × Hour)"),
+        xaxis_title="Hour of Day",
+        height=400,
+        margin=dict(l=88, r=25, t=56, b=64),
+        **BASE_LAYOUT,
+    )
     return fig

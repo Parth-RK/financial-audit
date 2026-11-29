@@ -48,7 +48,7 @@ def main() -> None:
     print(f"Liquid Net Position : {sym}{k['liquid_net_position']:,.2f} (Cash Cover: {k['liquidity_coverage_pct']:.1f}%)")
     print(f"Incl. Invested Cost : {sym}{k['est_net_position_incl_inv']:,.2f}")
     print(f"Pro-Forma Income    : {sym}{k['pro_forma_income']:,.2f} | Operating Burn: {sym}{k['tot_op_burn']:,.2f}")
-    print(f"Safe-to-Spend       : {sym}{k['safe_to_spend_daily']:,.0f}/day ({k['days_remaining']} days left)")
+    print(f"Safe-to-Spend       : {sym}{k['safe_to_spend_daily']:,.0f}/day ({k['days_remaining']} days left)" if k['safe_to_spend_daily'] is not None else "Safe-to-Spend       : N/A ({k['days_remaining']} days left)")
     print("-" * 72)
     for a in results["alerts"]:
         print(f"[{a['level'].upper():5s}] {a['title']} — {a['detail']}")

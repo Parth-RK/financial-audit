@@ -25,12 +25,12 @@ balance_anchor:
 # ---------------------------------------------------------------------------
 accounts:
   - { id: cash,          name: "Cash",         type: cash,           status: active, color: "#94A3B8" }
-  - { id: credit_card,   name: "Credit Card",  type: credit_line,    status: active, credit_limit: 50000, color: "#F59E0B" }
+  - { id: credit_card,   name: "Credit Card",  type: credit_line,    status: active, credit_limit: 150000, color: "#F59E0B" }
   - { id: investment,    name: "Investment",   type: brokerage_cash, status: active, include_in_liquidity: false, color: "#0D9488" }
   - { id: salary_acc,    name: "SalaryAcc",    type: bank,           status: active, color: "#2563EB" }
   - { id: savings,       name: "Savings",      type: bank,           status: active, color: "#64748B" }
   - { id: slice,         name: "Slice",        type: bank,           status: active, color: "#3B82F6" }
-  - { id: slice_credit,  name: "Slice Credit", type: credit_line,    status: active, credit_limit: 25000, color: "#DC2626" }
+  - { id: slice_credit,  name: "Slice Credit", type: credit_line,    status: active, credit_limit: 118000, color: "#DC2626" }
   - { id: upi_lite,      name: "UPI Lite",     type: wallet,         status: active, color: "#14B8A6" }
 
 # ---------------------------------------------------------------------------
@@ -38,11 +38,11 @@ accounts:
 # ---------------------------------------------------------------------------
 category_map:
   income_primary:     ["Salary"]
-  income_other:       ["Interest", "Cashback", "Family", "Investment"]
+  income_other:       ["Interest", "Cashback", "Family", "Grants", "Dividends"]
   wealth_building:    ["Investment"]
   debt_servicing:     ["EMI", "Tax"]
   fixed_essential:    ["Home", "Rent", "Insurance", "Bills"]
-  variable_essential: ["Daily Necessities", "Health", "Transportation"]
+  variable_essential: ["Daily Necessities", "Health", "Transportation", "Fees"]
   discretionary:      ["Food", "Guilt-Free", "Clothing", "Social"]
   leakage:            ["MISC"]
 

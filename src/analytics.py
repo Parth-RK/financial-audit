@@ -78,7 +78,7 @@ def compute_bidirectional_balances(
 
 
 def detect_recurring_commitments(faithful: pd.DataFrame) -> pd.DataFrame:
-    """Unsupervised detection of recurring bills/subscriptions/EMIs (no hardcoded amounts!)."""
+    """Unsupervised detection of monthly/periodic commitments (<=1.5 tx per active month)."""
     exp = faithful[faithful["ECONOMIC_BUCKET"].isin(["Operating Burn", "Debt Servicing", "Wealth Building"])]
     if exp.empty:
         return pd.DataFrame()
@@ -94,10 +94,12 @@ def detect_recurring_commitments(faithful: pd.DataFrame) -> pd.DataFrame:
         )
         .reset_index()
     )
-    # Recurring commitment: same exact denomination occurring across >= 2 distinct months
-    rec = grp[(grp["months_seen"] >= 2) & (grp["AMOUNT"] >= 30.0)].sort_values(
-        by=["months_seen", "total_spend"], ascending=False
-    )
+    # Periodic commitment: appears in >=2 distinct months AND averages <=1.5 transactions per month
+    rec = grp[
+        (grp["months_seen"] >= 2)
+        & (grp["tx_count"] <= grp["months_seen"] * 1.5)
+        & (grp["AMOUNT"] >= 30.0)
+    ].sort_values(by=["months_seen", "total_spend"], ascending=False)
     return rec.head(20)
 
 
@@ -142,17 +144,30 @@ def run_analytics(df: pd.DataFrame, registry: AccountRegistry) -> Dict[str, Any]
     months = sorted(faithful["MONTH"].dropna().unique().tolist())
     latest_month = months[-1] if months else None
 
-    # 4-Bucket Cash Flow Totals
+    # Anchor date-range guard
+    valid_dts = df["DATETIME"].dropna()
+    anchor_ts = pd.Timestamp(cfg.balance_anchor.as_of)
+    grace = pd.Timedelta(days=3)
+    anchor_out_of_range = (
+        not valid_dts.empty
+        and (anchor_ts < valid_dts.min() - grace or anchor_ts > valid_dts.max() + grace)
+    )
+
+    # 4-Bucket Cash Flow Totals (includes Wealth Redemption tracking)
     inc_df = faithful[faithful["ECONOMIC_BUCKET"] == "Income"]
     op_df = faithful[faithful["ECONOMIC_BUCKET"] == "Operating Burn"]
     debt_df = faithful[faithful["ECONOMIC_BUCKET"] == "Debt Servicing"]
     wealth_df = faithful[faithful["ECONOMIC_BUCKET"] == "Wealth Building"]
+    redeem_df = faithful[faithful["ECONOMIC_BUCKET"] == "Wealth Redemption"]  # Capital withdrawals
     trf_df = faithful[faithful["ECONOMIC_BUCKET"] == "Transfer"]
 
     tot_income = float(inc_df["AMOUNT"].sum())
     tot_op_burn = float(op_df["AMOUNT"].sum())
     tot_debt = float(debt_df["AMOUNT"].sum())
-    tot_wealth = float(wealth_df["AMOUNT"].sum())
+    gross_wealth = float(wealth_df["AMOUNT"].sum()) if not wealth_df.empty else 0.0
+    wealth_redemptions = float(redeem_df["AMOUNT"].sum()) if not redeem_df.empty else 0.0
+    tot_wealth = gross_wealth - wealth_redemptions  # True NET invested
+
     p2p_reimbursements = float(trf_df[trf_df["SUB_BUCKET"] == "P2P Split"]["AMOUNT"].sum())
 
     # Generic GST-implied debt interest (works for any EMI/Tax without hardcoding loan specs)
@@ -182,8 +197,9 @@ def run_analytics(df: pd.DataFrame, registry: AccountRegistry) -> Dict[str, Any]
     liquid_net_position = liquid_assets + broker_cash - credit_liabilities
     liquidity_coverage_pct = (liquid_assets / credit_liabilities * 100.0) if credit_liabilities > 0 else 999.0
 
-    # Cumulative invested cost basis (computed purely from Wealth Building transactions)
-    invested_cost_basis = float(df[df["ECONOMIC_BUCKET"] == "Wealth Building"]["AMOUNT"].sum())
+    # Net invested cost basis (clamped at 0 if withdrawals exceed principal due to capital gains)
+    invested_cost_basis = max(0.0, gross_wealth - wealth_redemptions)
+    realized_inv_surplus = max(0.0, wealth_redemptions - gross_wealth)
     est_net_position_incl_inv = liquid_net_position + invested_cost_basis
 
     # Daily Aggregate Liquid Trajectory (for Charting)
@@ -205,7 +221,8 @@ def run_analytics(df: pd.DataFrame, registry: AccountRegistry) -> Dict[str, Any]
         faithful_daily["Liquid Net Position"] = faithful_daily["Liquid Cash"] - faithful_daily["Credit Debt"]
 
     # Safe-to-Spend Daily Allowance (Latest Month)
-    safe_to_spend_daily, mtd_disc_spend, days_remaining = 0.0, 0.0, 0
+    safe_to_spend_daily = None
+    mtd_disc_spend, days_remaining = 0.0, 0
     if latest_month:
         latest_df = faithful[faithful["MONTH"] == latest_month]
         max_dt = latest_df["DATETIME"].max()
@@ -229,16 +246,28 @@ def run_analytics(df: pd.DataFrame, registry: AccountRegistry) -> Dict[str, Any]
         safe_to_spend_daily = (disc_pool - mtd_disc_spend) / days_remaining
 
     # Categorical Summary
-    outflow_df = faithful[faithful["ECONOMIC_BUCKET"].isin(["Operating Burn", "Debt Servicing", "Wealth Building"])]
+    outflow_df = faithful[
+        faithful["ECONOMIC_BUCKET"].isin(["Operating Burn", "Debt Servicing", "Wealth Building", "Wealth Redemption"])
+    ].copy()
+    outflow_df["SIGNED_AMOUNT"] = np.where(
+        outflow_df["ECONOMIC_BUCKET"] == "Wealth Redemption",
+        -outflow_df["AMOUNT"],
+        outflow_df["AMOUNT"],
+    )
     cat_summary = (
-        outflow_df.groupby(["ECONOMIC_BUCKET", "SUB_BUCKET", "AUDIT_CATEGORY"])["AMOUNT"]
+        outflow_df.groupby(["ECONOMIC_BUCKET", "SUB_BUCKET", "AUDIT_CATEGORY"])["SIGNED_AMOUNT"]
         .agg(tx_count="count", total_spend="sum", mean_spend="mean", median_spend="median", max_spend="max")
         .reset_index()
         .sort_values(by="total_spend", ascending=False)
     )
-    total_outflows = float(outflow_df["AMOUNT"].sum())
+    total_outflows = float(outflow_df["SIGNED_AMOUNT"].sum())
     cat_summary["pct_pro_forma_inc"] = (cat_summary["total_spend"] / pro_forma_income * 100.0) if pro_forma_income > 0 else 0.0
     cat_summary["pct_outflow"] = (cat_summary["total_spend"] / total_outflows * 100.0) if total_outflows > 0 else 0.0
+
+    # Data Hygiene Telemetry (taxonomy coverage)
+    unmapped_rows = int(faithful["MATCHED_RULE_ID"].str.contains("UNMAPPED").sum())
+    taxonomy_coverage_pct = ((len(faithful) - unmapped_rows) / len(faithful) * 100.0) if len(faithful) else 100.0
+    unmapped_cats = sorted(faithful[faithful["MATCHED_RULE_ID"].str.contains("UNMAPPED")]["CATEGORY"].unique().tolist())
 
     # Unsupervised Recurring Commitments + High-Frequency Micro-Leaks
     recurring_df = detect_recurring_commitments(faithful)
@@ -249,11 +278,6 @@ def run_analytics(df: pd.DataFrame, registry: AccountRegistry) -> Dict[str, Any]
         .sort_values(by=["tx_count", "total_spend"], ascending=False)
         .head(15)
     )
-
-    # Data Hygiene Telemetry
-    unmapped_rows = int(faithful["MATCHED_RULE_ID"].str.contains("UNMAPPED").sum())
-    taxonomy_coverage_pct = ((len(faithful) - unmapped_rows) / len(faithful) * 100.0) if len(faithful) else 100.0
-    unmapped_cats = sorted(faithful[faithful["MATCHED_RULE_ID"].str.contains("UNMAPPED")]["CATEGORY"].unique().tolist())
 
     # Decision Guardrail Alerts
     sym = cfg.currency_symbol
@@ -276,6 +300,12 @@ def run_analytics(df: pd.DataFrame, registry: AccountRegistry) -> Dict[str, Any]
             "title": f"Liquidity Coverage Alert: {liquidity_coverage_pct:.1f}%",
             "detail": f"Liquid cash ({sym}{liquid_assets:,.2f}) covers less than {cfg.guardrails.min_liquidity_coverage_pct:.0f}% of credit debt ({sym}{credit_liabilities:,.2f}).",
         })
+    if anchor_out_of_range:
+        alerts.append({
+            "level": "amber",
+            "title": "Balance Anchor Outside CSV Date Range",
+            "detail": f"Anchor ({cfg.balance_anchor.as_of}) is outside CSV range ({valid_dts.min().date()} → {valid_dts.max().date()}). Missing intermediate transactions are not reflected.",
+        })
     for r in acc_summary[acc_summary["type"] == "credit_line"].itertuples():
         if pd.notna(r.utilization_pct) and r.utilization_pct > cfg.guardrails.max_credit_utilization_pct:
             alerts.append({
@@ -283,7 +313,7 @@ def run_analytics(df: pd.DataFrame, registry: AccountRegistry) -> Dict[str, Any]
                 "title": f"High Utilization on {r.account}: {r.utilization_pct:.1f}%",
                 "detail": f"Limit: {sym}{r.credit_limit:,.0f} (Guardrail: {cfg.guardrails.max_credit_utilization_pct:.0f}%).",
             })
-    if safe_to_spend_daily < 0:
+    if safe_to_spend_daily is not None and safe_to_spend_daily < 0:
         alerts.append({
             "level": "red",
             "title": f"Safe-to-Spend Exhausted ({latest_month})",
@@ -314,6 +344,9 @@ def run_analytics(df: pd.DataFrame, registry: AccountRegistry) -> Dict[str, Any]
         "debt_tax": debt_tax,
         "implied_debt_interest": implied_debt_interest,
         "tot_wealth": tot_wealth,
+        "gross_wealth": gross_wealth,
+        "wealth_redemptions": wealth_redemptions,
+        "realized_inv_surplus": realized_inv_surplus,
         "investment_rate_pct": investment_rate_pct,
         "fixed_obligation_pct": fixed_obligation_pct,
         "liquid_assets": liquid_assets,

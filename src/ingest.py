@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 from typing import Tuple
@@ -24,7 +25,10 @@ def load_and_clean_ledger(csv_path: str, registry: AccountRegistry) -> pd.DataFr
     if not os.path.isfile(csv_path):
         raise FileNotFoundError(f"Transaction CSV not found: {csv_path}")
 
-    df = pd.read_csv(csv_path)
+    with open(csv_path, "r", encoding="utf-8-sig") as f:
+        cleaned_text = "\n".join(line.rstrip(" \t\r\n") for line in f if line.strip())
+
+    df = pd.read_csv(io.StringIO(cleaned_text), skipinitialspace=True)
     df.columns = df.columns.str.strip()
     missing = REQUIRED_COLS - set(df.columns)
     if missing:
@@ -33,6 +37,9 @@ def load_and_clean_ledger(csv_path: str, registry: AccountRegistry) -> pd.DataFr
     for col in ["TIME", "TYPE", "CATEGORY", "ACCOUNT", "NOTES"]:
         df[col] = df[col].fillna("").astype(str).str.strip()
 
+    df["AMOUNT"] = (
+        df["AMOUNT"].astype(str).str.replace(",", "", regex=False).str.strip()
+    )
     df["AMOUNT"] = pd.to_numeric(df["AMOUNT"], errors="coerce").fillna(0.0)
     df["DATETIME"] = pd.to_datetime(df["TIME"], format="%b %d, %Y %I:%M %p", errors="coerce")
     if df["DATETIME"].isna().any():

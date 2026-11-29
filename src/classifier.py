@@ -32,6 +32,9 @@ def apply_classification(df: pd.DataFrame, cfg: RulesConfig) -> pd.DataFrame:
     other_inc = {c.lower() for c in cfg.category_map.income_other}
     splits = {k.lower(): v for k, v in cfg.amount_splits.items()}
 
+    # Wealth building categories also handle redemptions (capital withdrawals)
+    wealth_cats = {c.lower() for c in cfg.category_map.wealth_building}
+
     buckets, sub_buckets, audit_cats, rule_ids = [], [], [], []
 
     for row in df.itertuples(index=False):
@@ -50,18 +53,31 @@ def apply_classification(df: pd.DataFrame, cfg: RulesConfig) -> pd.DataFrame:
             rule_ids.append("PRE_WINDOW")
             continue
 
-        # 1. Income
+        # 1. Income (or Wealth Redemption if category is in wealth_building)
         if t_type == "(+) Income":
-            buckets.append("Income")
-            if cat_key in primary_inc:
+            if "dividend" in tags or "yield" in tags:
+                buckets.append("Income")
+                sub_buckets.append("Other Income")
+                audit_cats.append("Dividend / Yield (Tagged)")
+                rule_ids.append("TAG_DIVIDEND")
+            elif cat_key in wealth_cats:
+                # Capital withdrawal from investment = Wealth Redemption, NOT income
+                buckets.append("Wealth Redemption")
+                sub_buckets.append("Wealth Redemption")
+                audit_cats.append(f"Investment Redemption ({orig_cat})")
+                rule_ids.append("WLT_REDEEM")
+            elif cat_key in primary_inc:
+                buckets.append("Income")
                 sub_buckets.append("Primary Income")
                 audit_cats.append(f"Primary Income ({orig_cat})")
                 rule_ids.append("INC_PRIMARY")
             elif cat_key in other_inc:
+                buckets.append("Income")
                 sub_buckets.append("Other Income")
                 audit_cats.append(f"Other Income ({orig_cat})")
                 rule_ids.append("INC_OTHER")
             else:
+                buckets.append("Income")
                 sub_buckets.append("Unmapped Income")
                 audit_cats.append(f"Unmapped Income ({orig_cat or 'Blank'})")
                 rule_ids.append("INC_UNMAPPED")
@@ -94,7 +110,9 @@ def apply_classification(df: pd.DataFrame, cfg: RulesConfig) -> pd.DataFrame:
             continue
 
         # 3. Expenses -> Optional #tag overrides first, then Category Map + Numeric Splitters
-        if "fixed" in tags:
+        if "fee" in tags or "charges" in tags:
+            bucket, sub, rid = "Operating Burn", "Variable Essential", "TAG_FEE"
+        elif "fixed" in tags:
             bucket, sub, rid = "Operating Burn", "Fixed Essential", "TAG_FIXED"
         elif "wealth" in tags:
             bucket, sub, rid = "Wealth Building", "Wealth Building", "TAG_WEALTH"
