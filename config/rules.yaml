@@ -1,0 +1,68 @@
+schema_version: "2.1"
+currency_symbol: "₹"
+faithful_tracking_start: "2026-05-01"
+
+# ---------------------------------------------------------------------------
+# ONE-TIME IMMUTABLE BALANCE ANCHOR (Set ONCE — never update daily!)
+# Use either opening balances on faithful_tracking_start OR a known snapshot date.
+# Any new account omitted here automatically starts at 0.00.
+# ---------------------------------------------------------------------------
+balance_anchor:
+  as_of: "2026-11-30 23:59"
+  balances:
+    Cash: 0.00
+    Credit Card: -15920.48
+    Investment: 161.31
+    SalaryAcc: 783.30
+    Savings: 999.20
+    Slice: 1437.18
+    Slice Credit: -11674.00
+    UPI Lite: 4.12
+
+# ---------------------------------------------------------------------------
+# STRUCTURAL ACCOUNT REGISTRY (Types drive all transfer & liquidity math)
+# Types: cash | bank | wallet | credit_line | brokerage_cash
+# ---------------------------------------------------------------------------
+accounts:
+  - { id: cash,          name: "Cash",         type: cash,           status: active, color: "#94A3B8" }
+  - { id: credit_card,   name: "Credit Card",  type: credit_line,    status: active, credit_limit: 50000, color: "#F59E0B" }
+  - { id: investment,    name: "Investment",   type: brokerage_cash, status: active, include_in_liquidity: false, color: "#0D9488" }
+  - { id: salary_acc,    name: "SalaryAcc",    type: bank,           status: active, color: "#2563EB" }
+  - { id: savings,       name: "Savings",      type: bank,           status: active, color: "#64748B" }
+  - { id: slice,         name: "Slice",        type: bank,           status: active, color: "#3B82F6" }
+  - { id: slice_credit,  name: "Slice Credit", type: credit_line,    status: active, credit_limit: 25000, color: "#DC2626" }
+  - { id: upi_lite,      name: "UPI Lite",     type: wallet,         status: active, color: "#14B8A6" }
+
+# ---------------------------------------------------------------------------
+# CATEGORY -> ECONOMIC BUCKET MAP (App Category Names -> Financial Role)
+# ---------------------------------------------------------------------------
+category_map:
+  income_primary:     ["Salary"]
+  income_other:       ["Interest", "Cashback", "Family", "Investment"]
+  wealth_building:    ["Investment"]
+  debt_servicing:     ["EMI", "Tax"]
+  fixed_essential:    ["Home", "Rent", "Insurance", "Bills"]
+  variable_essential: ["Daily Necessities", "Health", "Transportation"]
+  discretionary:      ["Food", "Guilt-Free", "Clothing", "Social"]
+  leakage:            ["MISC"]
+
+# Optional numeric splitters (no keyword lists needed)
+amount_splits:
+  Food:
+    threshold: 200.0
+    below_label: "Food (Micro-Spend <₹200)"
+    above_label: "Food (Dining / Spikes ≥₹200)"
+
+# ---------------------------------------------------------------------------
+# POLICY GUARDRAILS
+# ---------------------------------------------------------------------------
+guardrails:
+  monthly_discretionary_budget: 12000.0
+  target_monthly_investment: 10000.0
+  max_credit_utilization_pct: 30.0
+  min_liquidity_coverage_pct: 100.0
+  max_fixed_obligation_pct: 50.0
+  gst_rate_on_debt_tax: 0.18
+  high_velocity_swipes_per_day: 7
+  anomaly_min_samples: 8
+  anomaly_modified_z_threshold: 3.5
