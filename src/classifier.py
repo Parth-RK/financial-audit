@@ -64,7 +64,7 @@ def apply_classification(df: pd.DataFrame, cfg: RulesConfig) -> pd.DataFrame:
                 # Capital withdrawal from investment = Wealth Redemption, NOT income
                 buckets.append("Wealth Redemption")
                 sub_buckets.append("Wealth Redemption")
-                audit_cats.append(f"Investment Redemption ({orig_cat})")
+                audit_cats.append(f"Redemption ({orig_cat})")
                 rule_ids.append("WLT_REDEEM")
             elif cat_key in primary_inc:
                 buckets.append("Income")
