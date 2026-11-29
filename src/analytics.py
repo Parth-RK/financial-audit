@@ -255,8 +255,14 @@ def run_analytics(df: pd.DataFrame, registry: AccountRegistry) -> Dict[str, Any]
         outflow_df["AMOUNT"],
     )
     cat_summary = (
-        outflow_df.groupby(["ECONOMIC_BUCKET", "SUB_BUCKET", "AUDIT_CATEGORY"])["SIGNED_AMOUNT"]
-        .agg(tx_count="count", total_spend="sum", mean_spend="mean", median_spend="median", max_spend="max")
+        outflow_df.groupby(["ECONOMIC_BUCKET", "SUB_BUCKET", "AUDIT_CATEGORY"])
+        .agg(
+            tx_count=("AMOUNT", "count"),
+            total_spend=("SIGNED_AMOUNT", "sum"),
+            mean_tx=("AMOUNT", "mean"),
+            median_tx=("AMOUNT", "median"),
+            max_tx=("AMOUNT", "max"),
+        )
         .reset_index()
         .sort_values(by="total_spend", ascending=False)
     )
