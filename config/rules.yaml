@@ -1,6 +1,6 @@
 schema_version: "2.1"
 currency_symbol: "₹"
-faithful_tracking_start: "2026-05-01"
+faithful_tracking_start: "2026-01-01"
 
 # ---------------------------------------------------------------------------
 # ONE-TIME IMMUTABLE BALANCE ANCHOR (Set ONCE — never update daily!)
@@ -13,10 +13,10 @@ balance_anchor:
     Cash: 0.00
     Credit Card: -15920.48
     Investment: 161.31
-    SalaryAcc: 783.30
-    Savings: 999.20
-    Slice: 1437.18
-    Slice Credit: -11674.00
+    SalaryAcc: 1849.30
+    Savings: 21119.20
+    Slice: 31397.40
+    Slice Credit: -12142.00
     UPI Lite: 4.12
 
 # ---------------------------------------------------------------------------
@@ -58,7 +58,7 @@ amount_splits:
 # ---------------------------------------------------------------------------
 guardrails:
   monthly_discretionary_budget: 12000.0
-  target_monthly_investment: 10000.0
+  target_monthly_investment: 8000.0
   max_credit_utilization_pct: 30.0
   min_liquidity_coverage_pct: 100.0
   max_fixed_obligation_pct: 50.0
